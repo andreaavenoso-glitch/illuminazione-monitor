@@ -65,3 +65,15 @@ def test_list_page_is_not_read_as_the_detail_of_its_own_entries():
 
     assert _same_page("https://x.it/b.aspx?cig=1&_mpag=2#c", "https://x.it/b.aspx?cig=1")
     assert not _same_page("https://x.it/dati/a.PDF", "https://x.it/b.aspx")
+
+
+def test_halley_table_row_gives_the_act_its_date_and_kind():
+    """Halley: the title is a link inside a div, the number and the date are in the cells next to it."""
+    html = ("<html><body><table><tr><td class='hidden-xs'> Delibera Di Giunta </td><td> 114 </td><td> 18/11/2026 </td>"
+            "<td><div class='truncate-ellipsis'><span><a href='/c1/zf/index.php/atti-amministrativi/delibere/dettaglio/atto/AB1'>"
+            "ATTO DI INDIRIZZO PER AVVIO MANIFESTAZIONE DI INTERESSE PUBBLICA ILLUMINAZIONE E INCARICO DI SUPPORTO AL RUP</a></span></div></td></tr></table>"
+            + "<p>" + "testo " * 60 + "</p></body></html>")
+    g = gate_page(html, base_url="https://halleyweb.com/c1/zf/index.php/atti-amministrativi/delibere")
+    c = g.candidates[0]
+    assert c.date == "18/11/2026" and "Delibera Di Giunta" in c.snippet
+    assert c.href.endswith("/dettaglio/atto/AB1")

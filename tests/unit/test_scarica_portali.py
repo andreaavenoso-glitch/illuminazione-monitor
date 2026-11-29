@@ -264,3 +264,93 @@ def test_a_site_that_does_not_answer_is_tried_once_per_comune_not_once_per_addre
         fake.shutdown()
     r = _FakeApp.rapporti[-1]
     assert r["stato"] == "errore" and len(r["errori"]) == 1  # not three timeouts: the host is known to be down after the first
+
+
+# --- Halley portal (halleyweb.com): GET search forms, numbered pages in the address, detail links ---------------------------
+HZ = "/c1/zf/index.php"
+HNAV = (f'<nav><a href="{HZ}/atti-amministrativi/delibere">Delibere</a><a href="{HZ}/bandi-gara/bandi-gara/bandi">Bandi di gara e contratti</a>'
+        f'<a href="{HZ}/trasparenza/index/index/categoria/5">Personale</a></nav>')
+HPAD = "<p>" + "testo " * 60 + "</p>"
+HFORM = ('<form method="GET" id="form-ricerca-delibere"><input name="numeroParticolare" value="" type="text"><select name="anno"><option value="">Tutti</option><option>2026</option></select>'
+         '<input name="oggetto" value="" type="text"><input type="hidden" name="ricerca" value="1"></form>'
+         '<form method="GET" id="form-csv-delibere" action="/c1/zf/index.php/atti-amministrativi/delibere/csv"><input type="hidden" name="x" value="1"></form>')
+
+
+def _halley_delibere(q: str, page: int) -> str:
+    if q == "illuminazione":
+        titoli = [("LUCE1", "AFFIDAMENTO INCARICO DI SUPPORTO AL RUP E AVVIO MANIFESTAZIONE DI INTERESSE PER LA PUBBLICA ILLUMINAZIONE"),
+                  ("ALTRA1", "PROGETTO ILLUMINAZIONE VIA ROMA")] if page == 1 else [("LUCE2", "PROROGA CONTRATTO ILLUMINAZIONE PUBBLICA")]
+    elif q:
+        titoli = []
+    else:
+        titoli = [("N1", "PARTECIPAZIONE AL BANDO DI REGIONE LOMBARDIA"), ("N2", "ORGANIZZAZIONE SOGGIORNO ANZIANI")]
+    righe = "".join(f"<tr><td>Delibera Di Giunta</td><td>{i}</td><td><a href='{HZ}/atti-amministrativi/delibere/dettaglio/atto/{k}'>{t}</a></td></tr>"
+                    for i, (k, t) in enumerate(titoli))
+    pre = f"{HZ}/atti-amministrativi/delibere/index/table-delibere-public-page"
+    pager = "".join(f"<li><a href='{pre}/{n}'><span>{n}</span></a></li>" for n in (1, 2, 3) if q == "illuminazione" or not q)
+    return f"<html><body>{HNAV}{HFORM}<table>{righe}</table><ul>{pager}</ul>{HPAD}</body></html>"
+
+
+def _halley_bandi(page: int) -> str:
+    og = {1: [("1", "FORNITURA ARREDI"), ("2", "SERVIZIO DI PUBBLICA ILLUMINAZIONE E PPP")], 2: [("3", "PULIZIA LOCALI")], 3: [("4", "PROROGA MENSA")]}[page]
+    righe = "".join(f"<tr><td>B{k}</td><td><a href='{HZ}/bandi-gara/bandi-gara/dettaglio-bando/table-bandi-gara-page/{page}/bando/{k}'>{t}</a></td><td><a href='https://dati.anticorruzione.it/x?cig=B{k}'>link</a></td></tr>"
+                    for k, t in og)
+    pre = f"{HZ}/bandi-gara/bandi-gara/bandi/table-bandi-gara-page"
+    pager = "".join(f"<li><a href='{pre}/{n}'>{n}</a></li>" for n in (1, 2, 3))
+    return f'<html><body>{HNAV}<div id="table-bandi-gara"><table class="cms-table">{righe}</table></div><ul>{pager}</ul>{HPAD}</body></html>'
+
+
+class HH(BaseHTTPRequestHandler):
+    visti: list[str] = []
+
+    def log_message(self, *a): ...
+
+    def do_GET(self):
+        u = urllib.parse.urlsplit(self.path)
+        q = dict(urllib.parse.parse_qsl(u.query)).get("oggetto", "")
+        HH.visti.append(self.path)
+        path = u.path
+        if path == f"{HZ}/home":
+            body = f"<html><body>{HNAV}{HPAD}</body></html>"
+        elif path == f"{HZ}/atti-amministrativi/delibere":
+            body = _halley_delibere(q, 1)
+        elif "table-delibere-public-page" in path:
+            body = _halley_delibere("illuminazione", int(path.rsplit("/", 1)[1]))
+        elif path == f"{HZ}/bandi-gara/bandi-gara/bandi":
+            body = _halley_bandi(1)
+        elif "table-bandi-gara-page/" in path and "dettaglio" not in path:
+            body = _halley_bandi(int(path.rsplit("/", 1)[1]))
+        elif "/dettaglio" in path:
+            body = "<html><body><h1>Dettaglio</h1>Scadenza 15/01/2027 ore 12:00" + HPAD + "</body></html>"
+        else:
+            body = None
+        self.send_response(200 if body else 404)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.end_headers()
+        self.wfile.write((body or "no").encode())
+
+
+def test_halley_portal_searches_delibere_follows_numbered_pages_and_opens_only_lighting_details():
+    srv = HTTPServer(("127.0.0.1", 0), HH)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    HH.visti.clear()
+    try:
+        base = f"http://127.0.0.1:{srv.server_port}"
+        pagine, rap = sp.scarica_con_rapporto(f"{base}{HZ}/home", 100, 0, True, 10, 60, silenzioso=True)
+    finally:
+        srv.shutdown()
+    urls = [p["url"].replace(base, "") for p in pagine]
+    htmls = {p["url"].replace(base, ""): p["html"] for p in pagine}
+    # the search form (GET, field «oggetto») is used: results of «illuminazione», across the numbered pages
+    ricerca = [u for u in urls if "_q=illuminazione" in u]
+    assert len(ricerca) >= 2 and any("INCARICO DI SUPPORTO AL RUP" in htmls[u] for u in ricerca)
+    assert any("PROROGA CONTRATTO ILLUMINAZIONE" in htmls[u] for u in ricerca)  # a result only on page 2: the pager was followed
+    # the bandi list: all the numbered pages
+    bandi = [u for u in urls if "/bandi-gara/bandi-gara/bandi" in u and "/dettaglio" not in u]
+    assert [u.rsplit("?", 1)[-1] for u in bandi] == ["bandi"] + ["_mpag=2", "_mpag=3"] or len(bandi) == 3  # the 3 numbered pages
+    # details: only the ones about lighting, never one per row
+    dett = [u for u in urls if "/dettaglio" in u]
+    assert any("dettaglio/atto/LUCE1" in u for u in dett) and any("bando/2" in u for u in dett)
+    assert not any("bando/1" in u or "bando/3" in u or "bando/4" in u or "atto/N1" in u or "atto/N2" in u for u in dett)
+    assert not any(p.endswith("/csv") for p in HH.visti)  # the CSV export form is not a search
+    assert rap["stato"] == "ok" and rap["ricerche"] and any(r["trovati"] for r in rap["ricerche"])

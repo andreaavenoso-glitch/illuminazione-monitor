@@ -64,7 +64,8 @@ class PortaleNonRaggiungibile(Exception):
 
 
 # Segni che la pagina è un elenco del portale che lo script sa leggere (ASP.NET: «Pag. 1 su 4», «Trovati 52…», tabelle e voci d'albo)
-RICONOSCIUTO = re.compile(r"Pag\.\s*\d+\s*su\s*\d+|Trovat[ie]\s+\d+|id=\"tblbandi\"|RptAlbo|RepBandi", re.I)
+RICONOSCIUTO = re.compile(r"Pag\.\s*\d+\s*su\s*\d+|Trovat[ie]\s+\d+|id=\"tblbandi\"|RptAlbo|RepBandi|"
+                          r"table-[\w-]+-page/\d+|dettaglio-bando|/dettaglio/atto/", re.I)  # ... e Halley (pagine numerate, dettagli)
 
 
 # --- lettura dell'HTML con la sola libreria standard ---------------------------------------------------------------
@@ -74,18 +75,21 @@ class Pagina(HTMLParser):
         self.links: list[dict] = []
         self.campi: list[tuple[str, str, str, bool]] = []  # name, value, type, checked
         self.action: str | None = None
+        self.forms: list[dict] = []  # method, action, id, campi: per le ricerche con form GET (Halley)
         self._a: dict | None = None
         self._sel: dict | None = None
         self._in_form = False
 
     def handle_starttag(self, tag, attrs):
         a = dict(attrs)
-        if tag == "form" and self.action is None:
-            self.action, self._in_form = a.get("action") or "", True
+        if tag == "form":
+            self.forms.append({"method": (a.get("method") or "get").lower(), "action": a.get("action") or "", "id": a.get("id") or "", "campi": []})
+            if self.action is None:
+                self.action, self._in_form = a.get("action") or "", True
         elif tag == "a" and a.get("href"):
             self._a = {"href": a["href"], "id": a.get("id") or "", "text": ""}
         elif tag == "input" and a.get("name"):
-            self.campi.append((a["name"], a.get("value") or "", (a.get("type") or "text").lower(), "checked" in a))
+            self._campo((a["name"], a.get("value") or "", (a.get("type") or "text").lower(), "checked" in a))
         elif tag == "select" and a.get("name"):
             self._sel = {"name": a["name"], "first": None, "chosen": None}
         elif tag == "option" and self._sel is not None:
@@ -95,7 +99,7 @@ class Pagina(HTMLParser):
             if "selected" in a:
                 self._sel["chosen"] = v
         elif tag == "textarea" and a.get("name"):
-            self.campi.append((a["name"], "", "textarea", False))
+            self._campo((a["name"], "", "textarea", False))
 
     def handle_endtag(self, tag):
         if tag == "a" and self._a is not None:
@@ -104,8 +108,13 @@ class Pagina(HTMLParser):
             self._a = None
         elif tag == "select" and self._sel is not None:
             v = self._sel["chosen"] if self._sel["chosen"] is not None else (self._sel["first"] or "")
-            self.campi.append((self._sel["name"], v, "select", False))
+            self._campo((self._sel["name"], v, "select", False))
             self._sel = None
+
+    def _campo(self, c: tuple[str, str, str, bool]) -> None:
+        self.campi.append(c)
+        if self.forms:
+            self.forms[-1]["campi"].append(c)
 
     def handle_data(self, data):
         if self._a is not None:
@@ -130,6 +139,7 @@ class Browser:
         self.op.addheaders = [("User-Agent", UA), ("Accept-Language", "it-IT,it;q=0.9")]
         self.richieste = 0
         self.errori: list[str] = []
+        self._risposta_http = False  # l'ultimo errore era una risposta del sito (404, 403…): non ha senso riprovare in https
 
     def _vai(self, req: urllib.request.Request) -> tuple[str, str] | None:
         time.sleep(self.pausa)
@@ -140,13 +150,14 @@ class Browser:
                 enc = r.headers.get_content_charset() or "utf-8"
                 return raw.decode(enc, errors="replace"), r.geturl()
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            self._risposta_http = isinstance(exc, urllib.error.HTTPError)
             print(f"   ! non riuscito: {req.full_url[:90]} ({exc})", file=sys.stderr)
             self.errori.append(f"{req.full_url[:120]}: {exc}")
             return None
 
     def get(self, url: str) -> tuple[str, str] | None:
         r = self._vai(urllib.request.Request(url))
-        if r is None and url.startswith("http://"):  # i browser aprono «http://» come «https://»: lo si prova anche qui
+        if r is None and url.startswith("http://") and not self._risposta_http:  # i browser aprono «http://» come «https://»: lo si prova anche qui
             r = self._vai(urllib.request.Request("https://" + url[len("http://"):]))
             if r is not None and self.errori:
                 self.errori.pop()  # il primo tentativo (http) non è un errore se https risponde
@@ -228,6 +239,56 @@ def senza_risultati(html: str) -> bool:
     return m is None or int(m.group(1)) == 0
 
 
+PAGINA_NUM = re.compile(r"^(?P<pre>.*(?:[-/]page|pagina)/)(?P<n>\d+)/?$", re.I)
+VOCI_HALLEY = re.compile(r"/dettaglio/atto/|dettaglio-bando|/dettaglio/", re.I)
+
+
+def numero_pagina(url: str) -> int:
+    m = PAGINA_NUM.match(urllib.parse.urlsplit(url).path)
+    return int(m.group("n")) if m else 1
+
+
+def pagina_successiva_numerata(p: Pagina, url: str) -> str | None:
+    """Halley e simili: le pagine dell'elenco hanno il numero nell'indirizzo (…-page/3). L'indirizzo della pagina dopo
+    quella corrente (il più piccolo numero maggiore), o None se non c'è."""
+    cur = numero_pagina(url)
+    mio = PAGINA_NUM.match(urllib.parse.urlsplit(url).path)
+    best: tuple[int, str] | None = None
+    for a in p.links:
+        u = assoluto(url, a["href"])
+        m = PAGINA_NUM.match(urllib.parse.urlsplit(u).path) if u else None
+        if not m or int(m.group("n")) <= cur or (mio and m.group("pre") != mio.group("pre")):
+            continue
+        if best is None or int(m.group("n")) < best[0]:
+            best = (int(m.group("n")), u)  # type: ignore[arg-type]
+    return best[1] if best else None
+
+
+def form_ricerca_get(p: Pagina) -> dict | None:
+    """La ricerca con form GET (Halley: delibere, determine, ordinanze): il campo «oggetto» e gli altri campi."""
+    for f in p.forms:
+        if f["method"] != "get":
+            continue
+        og = next((n for n, _, t, _ in f["campi"] if re.search("oggetto", n, re.I) and t == "text"), None)
+        if og:
+            return {"action": f["action"], "campi": f["campi"], "oggetto": og}
+    return None
+
+
+def cerca_get(b: Browser, url: str, f: dict, parola: str) -> tuple[str, str] | None:
+    params = [(n, parola if n == f["oggetto"] else v) for n, v, t, _ in f["campi"] if t not in ("submit", "button", "image", "file", "reset")]
+    base = assoluto(url, f["action"] or url) or url
+    return b.get(base + ("&" if "?" in base else "?") + urllib.parse.urlencode(params))
+
+
+def priorita_sezione(u: str) -> int:
+    """Le sezioni più utili per prime (con un limite di sezioni): atti e bandi prima, le pagine di trasparenza generiche dopo."""
+    low = u.lower()
+    if re.search(r"delibere|determin|bandi|gar[ae]|albo|avvis|contratti|concession|appalti|manifestazion", low):
+        return 0
+    return 2 if "trasparen" in low else 1
+
+
 PAROLE = ["illuminazione", "manifestazione di interesse", "finanza di progetto", "partenariato pubblico privato", "supporto al RUP"]
 
 
@@ -300,6 +361,7 @@ def scarica_con_rapporto(inizio: str, massimo: int, pausa: float, dettagli: bool
         u = assoluto(url0, a["href"])
         if stesso_sito(u) and SEZ.search(u) and percorso(u) != percorso(url0) and u not in liste:
             liste.append(u)
+    liste = liste[:1] + sorted(liste[1:], key=priorita_sezione)  # la pagina di partenza resta la prima
     liste = liste[: max_liste]
     dire(f"Sezioni da leggere: {len(liste)}")
     for u in liste:
@@ -321,18 +383,30 @@ def scarica_con_rapporto(inizio: str, massimo: int, pausa: float, dettagli: bool
                         d = invia_form(b, url, html, bottone=(riga["bottone"], "Dettaglio"))
                         if d:
                             aggiungi(con_cig(nome, riga["cig"]), d[0])
+            halley = "/zf/index.php/" in url
             for a in p.links:  # siti senza pulsanti ASP.NET: i collegamenti ai dettagli
                 u = assoluto(url, a["href"])
-                if stesso_sito(u) and (KW.search(a["text"]) or KW.search(u)) and not POSTBACK.search(a["href"]) and u not in dettagli_url:
+                # su Halley i dettagli sono molti (uno per riga): solo quelli che parlano di illuminazione / PPP
+                utile = (LUCE.search(a["text"]) and "/dettaglio" in (u or "")) if halley else (KW.search(a["text"]) or KW.search(u or ""))
+                if stesso_sito(u) and utile and not POSTBACK.search(a["href"]) and u not in dettagli_url:
                     dettagli_url.append(u)
             tot = PAGINA.search(html)
             target = pulsante_successiva(p)
-            if not target or not tot or n >= int(tot.group(2)) or n >= max_pagine_lista or len(pagine) >= massimo:
+            if n >= max_pagine_lista or len(pagine) >= massimo:
                 break
-            nxt = invia_form(b, url, html, target=target)
-            if not nxt:
-                break
-            html = nxt[0]
+            if target and tot and n < int(tot.group(2)):  # ASP.NET: il pulsante «successiva»
+                nxt = invia_form(b, url, html, target=target)
+                if not nxt:
+                    break
+                html = nxt[0]
+            else:  # pagine numerate nell'indirizzo (Halley)
+                prossima = pagina_successiva_numerata(p, url)
+                if not prossima:
+                    break
+                r = b.get(prossima)
+                if not r:
+                    break
+                html, url = r
             n += 1
             aggiungi(con_pagina(nome, n), html)
 
@@ -345,6 +419,18 @@ def scarica_con_rapporto(inizio: str, massimo: int, pausa: float, dettagli: bool
         html, url = r
         percorri(url, url, html)
         # le pagine di ricerca (es. «Atti Amministrativi»: delibere, decreti…) si aprono vuote: si cerca per parole chiave
+        fg = form_ricerca_get(leggi_html(html))
+        if fg:  # ricerca con form GET (Halley: delibere, determine, ordinanze): si cerca per parola chiave
+            dire(f"  ricerca in {url}")
+            for parola in parole:
+                if len(pagine) >= massimo:
+                    break
+                res = cerca_get(b, url, fg, parola)
+                trovati = bool(res and VOCI_HALLEY.search(res[0]))
+                ricerche.append({"parola": parola, "trovati": trovati})
+                if res and trovati:
+                    dire(f"    «{parola}»: risultati trovati")
+                    percorri(con_ricerca(url, parola), res[1], res[0])
         ric = campo_ricerca(leggi_html(html))
         if ric and senza_risultati(html):
             dire(f"  ricerca in {url}")

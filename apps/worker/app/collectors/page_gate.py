@@ -113,6 +113,14 @@ def _container(a):
         if node.name in _BLOCK_TAGS:
             txt = _norm(node.get_text(" ", strip=True))
             if len(txt) <= 700:
+                # The title alone in a div/p inside a table cell (Halley: number, date and kind are in the cells next to it):
+                # the context of the act is the whole row.
+                if node.name in ("div", "p", "section") and len(txt) <= len(_norm(a.get_text(" ", strip=True))) + 20:
+                    row = node.find_parent("tr")
+                    if row is not None:
+                        row_txt = _norm(row.get_text(" ", strip=True))
+                        if len(row_txt) <= 700:
+                            return row, row_txt
                 return node, txt
         node = node.parent
     # No block around the anchor: use its own text only, never the surrounding
