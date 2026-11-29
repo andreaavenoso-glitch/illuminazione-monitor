@@ -4,7 +4,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { api } from "@/lib/api";
 import { getUser, hasRole } from "@/lib/auth";
-import type { Level1Procedura, Level1Procedure, Level1Source } from "@/lib/regions";
+import { KpiTile, StackedBar } from "@/components/ui";
+import type { Level1Procedura, Level1Procedure, Level1Run, Level1Source } from "@/lib/regions";
 
 const STATO: Record<string, { label: string; cls: string }> = {
   aperto: { label: "aperto", cls: "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200" },
@@ -57,6 +58,81 @@ function Tabella({ titolo, righe, vuoto }: { titolo: string; righe: Level1Proced
   );
 }
 
+const clock = (sec: number) => `${Math.floor(sec / 60)}:${String(Math.round(sec % 60)).padStart(2, "0")}`;
+const hhmm = (d: string | null) => (d ? new Date(d).toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit" }) : "—");
+
+const RUN: Record<string, { label: string; bar: string; text: string }> = {
+  running: { label: "Analisi in corso", bar: "bg-sky-500 animate-pulse", text: "text-sky-700" },
+  success: { label: "Analisi conclusa", bar: "bg-emerald-500", text: "text-emerald-700" },
+  partial: { label: "Analisi conclusa senza risultati", bar: "bg-amber-500", text: "text-amber-700" },
+  failed: { label: "Analisi in errore", bar: "bg-red-500", text: "text-red-700" },
+};
+
+/** The state of the analysis of this portal: the last run as a bar, and the last runs as a strip of squares. */
+function StatoAnalisi({ runs }: { runs: Level1Run[] }) {
+  const last = runs[0];
+  if (!last) {
+    return (
+      <section className="card p-4 text-sm">
+        <b>Mai analizzato.</b> <span className="text-neutral-500">Premi «Analizza ora»; l&apos;analisi automatica parte ogni giorno alle 05:00.</span>
+      </section>
+    );
+  }
+  const st = RUN[last.stato] ?? RUN.partial;
+  const dur = last.fine ? (new Date(last.fine).getTime() - new Date(last.inizio).getTime()) / 1000 : null;
+  return (
+    <section className="card space-y-2 p-4">
+      <div className="flex flex-wrap items-baseline justify-between gap-2 text-sm">
+        <span><b className={st.text}>{st.label}</b> · {last.trovati} trovati · {last.validi} validi</span>
+        <span className="text-xs text-neutral-500">
+          iniziata alle {hhmm(last.inizio)}{dur != null && <> · durata {clock(dur)} · finita alle {hhmm(last.fine)}</>} · il {day(last.inizio)}
+        </span>
+      </div>
+      <div className="h-2.5 w-full overflow-hidden rounded-full bg-neutral-100 dark:bg-neutral-800"><div className={`h-full w-full ${st.bar}`} /></div>
+      {last.errore && <p className="break-words text-xs text-red-700">{last.errore.slice(0, 240)}</p>}
+      {runs.length > 1 && (
+        <div className="flex items-center gap-1 pt-1 text-[11px] text-neutral-500">
+          ultime analisi:
+          {[...runs].reverse().map((r, i) => (
+            <span key={i} className={`inline-block h-3 w-3 rounded-sm ${(RUN[r.stato] ?? RUN.partial).bar.replace(" animate-pulse", "")}`}
+              title={`${new Date(r.inizio).toLocaleString("it-IT", { dateStyle: "short", timeStyle: "short" })}: ${(RUN[r.stato] ?? RUN.partial).label}, ${r.trovati} trovati / ${r.validi} validi`} />
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
+/** Gare / avvisi / non gare of this portal: tiles and one bar, as in the regions. */
+function Riepilogo({ data }: { data: Level1Procedure }) {
+  const pre = data.avvisi.filter((r) => r.categoria === "pre_gara").length;
+  const mi = data.avvisi.filter((r) => r.categoria === "manifestazione_interesse").length;
+  const aperte = data.gare.filter((r) => r.stato === "aperto").length;
+  const nonGare = data.scadute + data.esiti + data.non_evidenziate;
+  return (
+    <section className="space-y-3">
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <KpiTile label="Gare" value={data.gare.length} icon="flag" tone="emerald" hint={`${aperte} con scadenza confermata`} />
+        <KpiTile label="Pre-gare" value={pre} icon="bolt" tone="sky" />
+        <KpiTile label="Manifestazioni di interesse" value={mi} icon="hand" tone="violet" />
+        <KpiTile label="Non gare" value={nonGare} icon="alert" tone="neutral" hint={`${data.scadute} scadute · ${data.esiti} esiti · ${data.non_evidenziate} fuori perimetro`} />
+      </div>
+      <StackedBar height="h-3" empty="Nulla ricevuto dalla fonte in questo periodo" parts={[
+        { label: "Gare", value: data.gare.length, tone: "emerald" },
+        { label: "Pre-gare", value: pre, tone: "sky" },
+        { label: "Manifestazioni di interesse", value: mi, tone: "violet" },
+        { label: "Scadute (saltate)", value: data.scadute, tone: "neutral" },
+        { label: "Esiti", value: data.esiti, tone: "brand" },
+        { label: "Fuori perimetro", value: data.non_evidenziate, tone: "amber" },
+      ]} />
+      <p className="text-[11px] text-neutral-500">
+        La barra mostra tutto ciò che il portale ha dato nel periodo: gare (verde), pre-gare (azzurro), manifestazioni (viola),
+        poi le «non gare»: scadute (grigio), esiti (indaco), fuori perimetro (ambra).
+      </p>
+    </section>
+  );
+}
+
 /** One tab of the "Nazionali" section: the procedures a national portal gave, split in Gare and Avvisi. */
 export function Level1Fonte({ fonte }: { fonte: Level1Source }) {
   const qc = useQueryClient();
@@ -76,21 +152,11 @@ export function Level1Fonte({ fonte }: { fonte: Level1Source }) {
     },
     onError: (e: Error) => setMsg(`Errore: ${e.message}`),
   });
-  const r = fonte.ultimo_run;
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
         <div>
           <a href={fonte.url} target="_blank" rel="noreferrer" className="font-medium underline">{fonte.nome}</a>
-          <span className="ml-2 text-neutral-500">
-            ultimo run:{" "}
-            {r == null ? "mai eseguito" : (
-              <span className={r.status === "failed" ? "text-red-700" : r.status === "partial" ? "text-amber-700" : "text-emerald-700"}>
-                {r.status} · {new Date(r.at).toLocaleString("it-IT", { dateStyle: "short", timeStyle: "short" })} · {r.found} trovati / {r.valid} validi
-              </span>
-            )}
-          </span>
-          {r?.errore && <div className="max-w-3xl break-words text-xs text-red-700">{r.errore.slice(0, 220)}</div>}
         </div>
         <div className="flex items-center gap-2">
           <label className="text-xs text-neutral-500">Periodo
@@ -108,6 +174,8 @@ export function Level1Fonte({ fonte }: { fonte: Level1Source }) {
       {msg && <p className="text-sm text-neutral-600 dark:text-neutral-300">{msg}</p>}
       {isLoading && <p className="text-sm text-neutral-500">Caricamento…</p>}
       {error && <p className="text-sm text-red-700">{(error as Error).message}</p>}
+      {data && <StatoAnalisi runs={data.runs} />}
+      {data && <Riepilogo data={data} />}
       {data && (
         <>
           <Tabella titolo="Gare" righe={data.gare} vuoto="Nessuna gara evidenziata in questo periodo." />

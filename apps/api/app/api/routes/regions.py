@@ -319,7 +319,15 @@ async def level1_procedure(
             continue
         row.update({"categoria": cat, "stato": stato})
         (gare if cat == "gara" else avvisi).append(row)
+    jobs = (
+        await session.execute(select(JobRun).where(JobRun.source_id == source_id).order_by(JobRun.started_at.desc()).limit(10))
+    ).scalars().all()
+    runs = [{
+        "stato": j.status, "inizio": j.started_at, "fine": j.ended_at, "trovati": j.records_found, "validi": j.records_valid,
+        "errore": j.error_message,
+    } for j in jobs]
     return {
+        "runs": runs,
         "fonte": {"id": str(src.id), "nome": src.name, "url": src.base_url}, "giorni": giorni,
         "gare": gare, "avvisi": avvisi, "esiti": esiti, "non_evidenziate": altre, "scadute": scadute,
     }

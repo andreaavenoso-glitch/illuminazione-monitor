@@ -244,7 +244,17 @@ export interface Level1Procedura {
   stato: "aperto" | "da_verificare" | "scaduto" | null;
 }
 
+export interface Level1Run {
+  stato: "running" | "success" | "partial" | "failed" | string;
+  inizio: string;
+  fine: string | null;
+  trovati: number;
+  validi: number;
+  errore: string | null;
+}
+
 export interface Level1Procedure {
+  runs: Level1Run[];
   fonte: { id: string; nome: string; url: string };
   giorni: number;
   gare: Level1Procedura[];
