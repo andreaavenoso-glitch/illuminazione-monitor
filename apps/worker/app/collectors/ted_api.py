@@ -17,12 +17,16 @@ from typing import ClassVar
 
 import httpx
 from app.collectors.base import BaseCollector, CollectorResult, RawRecordDraft
+from parsing_rules import is_in_lighting_perimeter
 from shared_models import RawRecord
+from shared_models.services import mentions_any_service
 from sqlalchemy.ext.asyncio import AsyncSession
 
 TED_SEARCH_URL = "https://api.ted.europa.eu/v3/notices/search"
 
 LIGHTING_CPV_CODES = ["34928510", "34993000", "50232000", "45316110"]
+# Energy efficiency and services, electrical / thermal / photovoltaic works: kept only when the text names one of the services.
+BROAD_CPV_CODES = ["71314300", "71314000", "71314100", "45310000", "45321000", "45331000", "45454000", "09331000", "09332000"]
 
 FIELDS = [
     "publication-number",
@@ -55,22 +59,32 @@ class TEDCollector(BaseCollector):
     async def fetch(self, *, since: datetime | None = None) -> list[RawRecordDraft]:
         since = since or (datetime.now(tz=UTC) - timedelta(days=14))
         date_filter = since.strftime("%Y%m%d")
-        cpv_clause = " OR ".join(f"classification-cpv={code}" for code in LIGHTING_CPV_CODES)
-        query = f"({cpv_clause}) AND buyer-country=ITA AND publication-date>={date_filter}"
 
+        groups: list[tuple[bool, list[dict]]] = []
         async with httpx.AsyncClient(timeout=self.timeout) as http:
-            try:
-                resp = await http.post(
-                    TED_SEARCH_URL,
-                    json={"query": query, "fields": FIELDS, "limit": 50},
-                )
-                resp.raise_for_status()
-                data = resp.json()
-            except (httpx.HTTPError, ValueError):
-                return []
+            for codes, prevalidated in ((LIGHTING_CPV_CODES, True), (BROAD_CPV_CODES, False)):
+                cpv_clause = " OR ".join(f"classification-cpv={code}" for code in codes)
+                query = f"({cpv_clause}) AND buyer-country=ITA AND publication-date>={date_filter}"
+                try:
+                    resp = await http.post(
+                        TED_SEARCH_URL,
+                        json={"query": query, "fields": FIELDS, "limit": 50},
+                    )
+                    resp.raise_for_status()
+                    groups.append((prevalidated, resp.json().get("notices", [])))
+                except (httpx.HTTPError, ValueError):
+                    continue
 
         drafts: list[RawRecordDraft] = []
-        for notice in data.get("notices", []):
+        from app.collectors.pvl import is_expired
+
+        for prevalidated, notices in groups:
+            drafts.extend(d for d in self._drafts(notices, prevalidated) if not is_expired(d.extracted))  # expired: skipped
+        return drafts
+
+    def _drafts(self, notices: list[dict], prevalidated: bool) -> list[RawRecordDraft]:
+        drafts: list[RawRecordDraft] = []
+        for notice in notices:
             title = _pick_lang(notice.get("notice-title")) or "Bando TED senza titolo"
             buyer = _pick_lang(notice.get("buyer-name"))
             pub_number = notice.get("publication-number", "")
@@ -133,7 +147,7 @@ class TEDCollector(BaseCollector):
                         "importo": importo,
                         "scadenza": scadenza,
                         "extracted_by": "ted-api-direct",
-                        "perimeter_prevalidated": True,
+                        "perimeter_prevalidated": prevalidated,
                     },
                 )
             )
@@ -155,6 +169,10 @@ class TEDCollector(BaseCollector):
                 result.duplicates_removed += 1
                 continue
             seen.add(checksum)
+            if not draft.extracted.get("perimeter_prevalidated"):
+                text = " ".join(filter(None, [draft.raw_title, draft.raw_body]))
+                if not (is_in_lighting_perimeter(text) or mentions_any_service(text)):
+                    continue  # broad CPV and none of the services named
             session.add(
                 RawRecord(
                     source_id=self.source_id,

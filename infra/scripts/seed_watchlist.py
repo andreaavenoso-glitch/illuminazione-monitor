@@ -69,8 +69,9 @@ WATCHLIST_ENTITIES: list[tuple[str, str, str, str]] = [
 # Spec §11 — sources across 3 tiers. source_priority_rank follows §9.2.
 SOURCES: list[dict] = [
     # Tier official
-    {"name": "ANAC Pubblicità Legale", "source_type": "official", "platform_type": "anac",
-     "base_url": "https://dati.anticorruzione.it", "priority": "A",
+    # The national DAILY source: the legal-publicity platform (PVL), searched by publication date and CPV.
+    {"name": "ANAC Pubblicità Legale", "source_type": "official", "platform_type": "pvl",
+     "base_url": "https://pubblicitalegale.anticorruzione.it", "priority": "A",
      "source_priority_rank": 5, "reliability_score": 0.95, "publication_model": "rest_api"},
     {"name": "BDNCP", "source_type": "official", "platform_type": "bdncp",
      "base_url": "https://dati.anticorruzione.it/opendata", "priority": "A",
@@ -317,9 +318,25 @@ async def seed_comuni_lombardia(
     return created_entities, created_watchlist
 
 
+def seed_comuni_enabled(env: dict | None = None) -> bool:
+    """The comuni of the seed lists (the baseline 38 and the Lombardia CSV, with plain names such as
+    "Arluno") are OFF by default: they duplicated the IPA comuni every time ``aggiorna.sh`` ran. Comuni come
+    from the IPA file (``import_ipa``). Set SEED_COMUNI=1 to load the old lists anyway."""
+    import os
+
+    return (env if env is not None else os.environ).get("SEED_COMUNI") == "1"
+
+
 async def main() -> None:
     async with SessionLocal() as session:
         source_ids = await seed_sources(session)
+        if not seed_comuni_enabled():
+            await session.commit()
+            print(
+                f"seed complete — sources={len(source_ids)}; comuni NON caricati dal seed "
+                "(arrivano solo dal file IPA: import_ipa; per le vecchie liste: SEED_COMUNI=1)"
+            )
+            return
         created_entities, created_watchlist = await seed_entities_and_watchlist(
             session, source_ids
         )

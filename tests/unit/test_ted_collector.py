@@ -30,6 +30,7 @@ class TestTEDCollectorFetch:
             method="POST",
             json={"notices": [_notice(**{"total-value": 5493558.9})]},
         )
+        httpx_mock.add_response(json={"notices": []})  # second request: the energy-efficiency CPV group
         collector = TEDCollector(uuid4(), "https://api.ted.europa.eu")
         drafts = await collector.fetch()
         assert len(drafts) == 1
@@ -42,6 +43,7 @@ class TestTEDCollectorFetch:
             method="POST",
             json={"notices": [_notice(**{"estimated-value-lot": ["5634419.40"]})]},
         )
+        httpx_mock.add_response(json={"notices": []})  # second request: the energy-efficiency CPV group
         collector = TEDCollector(uuid4(), "https://api.ted.europa.eu")
         drafts = await collector.fetch()
         assert drafts[0].extracted["importo"] == ["5634419.40"]
@@ -53,6 +55,7 @@ class TestTEDCollectorFetch:
             method="POST",
             json={"notices": [_notice(**{"procedure-type": "open"})]},
         )
+        httpx_mock.add_response(json={"notices": []})  # second request: the energy-efficiency CPV group
         collector = TEDCollector(uuid4(), "https://api.ted.europa.eu")
         drafts = await collector.fetch()
         assert drafts[0].extracted["procedura"] == "open"
@@ -64,13 +67,14 @@ class TestTEDCollectorFetch:
             method="POST",
             json={
                 "notices": [
-                    _notice(**{"deadline-receipt-tender-date-lot": ["2026-02-24+01:00"]})
+                    _notice(**{"deadline-receipt-tender-date-lot": ["2099-02-24+01:00"]})
                 ]
             },
         )
+        httpx_mock.add_response(json={"notices": []})  # second request: the energy-efficiency CPV group
         collector = TEDCollector(uuid4(), "https://api.ted.europa.eu")
         drafts = await collector.fetch()
-        assert drafts[0].extracted["scadenza"] == "2026-02-24"
+        assert drafts[0].extracted["scadenza"] == "2099-02-24"
 
     @pytest.mark.asyncio
     async def test_award_notice_without_deadline_gets_none(self, httpx_mock) -> None:
@@ -80,6 +84,7 @@ class TestTEDCollectorFetch:
             method="POST",
             json={"notices": [_notice()]},
         )
+        httpx_mock.add_response(json={"notices": []})  # second request: the energy-efficiency CPV group
         collector = TEDCollector(uuid4(), "https://api.ted.europa.eu")
         drafts = await collector.fetch()
         assert drafts[0].extracted["scadenza"] is None
@@ -97,6 +102,7 @@ class TestTEDCollectorFetch:
             method="POST",
             json={"notices": [_notice(**{"total-value": 5493558.9})]},
         )
+        httpx_mock.add_response(json={"notices": []})  # second request: the energy-efficiency CPV group
         collector = TEDCollector(uuid4(), "https://api.ted.europa.eu")
         drafts = await collector.fetch()
         assert "aggiudicazione" in drafts[0].raw_body.lower()
@@ -114,12 +120,13 @@ class TestTEDCollectorFetch:
                     _notice(
                         **{
                             "total-value": 5493558.9,
-                            "deadline-receipt-tender-date-lot": ["2026-02-24+01:00"],
+                            "deadline-receipt-tender-date-lot": ["2099-02-24+01:00"],
                         }
                     )
                 ]
             },
         )
+        httpx_mock.add_response(json={"notices": []})  # second request: the energy-efficiency CPV group
         collector = TEDCollector(uuid4(), "https://api.ted.europa.eu")
         drafts = await collector.fetch()
         assert "aggiudicazione" not in drafts[0].raw_body.lower()
