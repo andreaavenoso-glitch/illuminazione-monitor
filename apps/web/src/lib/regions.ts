@@ -229,6 +229,30 @@ export interface Level1Novita {
   pubblicato: string | null;
 }
 
+export interface Level1Procedura {
+  id: string | null;
+  titolo: string | null;
+  ente: string | null;
+  regione: string | null;
+  cig: string | null;
+  importo: number | null;
+  scadenza: string | null;
+  pubblicato: string | null;
+  url: string;
+  priorita: string | null;
+  categoria: "gara" | "pre_gara" | "manifestazione_interesse";
+  stato: "aperto" | "da_verificare" | "scaduto" | null;
+}
+
+export interface Level1Procedure {
+  fonte: { id: string; nome: string; url: string };
+  giorni: number;
+  gare: Level1Procedura[];
+  avvisi: Level1Procedura[];
+  esiti: number;
+  non_evidenziate: number;
+}
+
 export interface Level1Overview {
   fonti: Level1Source[];
   record_assegnati_a_regione: number;

@@ -237,6 +237,83 @@ async def active_scans(
     return out
 
 
+_RAW_ATTO_TO_CATEGORY = {
+    "bando_gara": "gara", "avviso_preinformazione": "pre_gara", "manifestazione_interesse": "manifestazione_interesse",
+    "indagine_mercato": "manifestazione_interesse",
+}
+
+
+@level1_router.get("/{source_id}/procedure")
+async def level1_procedure(
+    source_id: UUID,
+    giorni: int = Query(30, ge=1, le=365),
+    _: User = Depends(current_user),
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    """The procedures a national portal gave in the last ``giorni`` days, the ones we highlight (in scope and with a
+    category) split in Gare and Avvisi (pre-gare and manifestazioni di interesse). What the portal gave and is not
+    highlighted is only counted, so nothing is lost silently."""
+    src = await session.get(Source, source_id)
+    if src is None or src.regione is not None or src.source_type != "official":
+        raise HTTPException(status_code=404, detail="Fonte nazionale non trovata")
+    since = datetime.now(tz=UTC) - timedelta(days=giorni)
+    raws = (
+        await session.execute(
+            select(RawRecord).where(RawRecord.source_id == source_id, RawRecord.fetched_at >= since)
+            .order_by(RawRecord.fetched_at.desc()).limit(1500)
+        )
+    ).scalars().all()
+    by_url: dict[str, ProcurementRecord] = {}
+    urls = list({r.raw_url for r in raws})
+    for i in range(0, len(urls), 500):
+        for rec in (await session.execute(select(ProcurementRecord).where(ProcurementRecord.link_bando.in_(urls[i:i + 500])))).scalars():
+            by_url[rec.link_bando] = rec
+    today = today_utc()
+    gare: list[dict] = []
+    avvisi: list[dict] = []
+    esiti = altre = 0
+    seen: set[str] = set()
+    for raw in raws:
+        if raw.raw_url in seen:
+            continue
+        seen.add(raw.raw_url)
+        x = raw.extracted_json or {}
+        rec = by_url.get(raw.raw_url)
+        if x.get("atto_tipo") == "esito":
+            esiti += 1
+            continue
+        if rec is not None:
+            cat = _record_category(rec)
+            stato = _state(rec, cat, today)[0] if cat else None
+            row = {
+                "id": str(rec.id), "titolo": rec.descrizione or raw.raw_title, "ente": rec.ente, "regione": normalize_region(rec.regione),
+                "cig": rec.cig, "importo": float(rec.importo) if rec.importo is not None else None,
+                "scadenza": rec.scadenza, "pubblicato": rec.data_pubblicazione or raw.raw_date, "url": rec.link_bando,
+                "priorita": rec.priorita_commerciale,
+            }
+        else:  # not normalized yet: what the portal itself said
+            cat = _RAW_ATTO_TO_CATEGORY.get(str(x.get("atto_tipo")))
+            from shared_models.services import detect_services
+
+            if cat and not (x.get("perimeter_prevalidated") or detect_services(f"{raw.raw_title or ''} {raw.raw_body or ''}")):
+                cat = None  # in none of the services: not highlighted
+            stato = DA_VERIFICARE if cat else None
+            row = {
+                "id": None, "titolo": raw.raw_title, "ente": x.get("ente"), "regione": normalize_region(x.get("regione")) or region_from_nuts(x.get("nuts")),
+                "cig": x.get("cig"), "importo": x.get("importo"), "scadenza": x.get("scadenza"), "pubblicato": raw.raw_date, "url": raw.raw_url,
+                "priorita": None,
+            }
+        if cat is None:
+            altre += 1
+            continue
+        row.update({"categoria": cat, "stato": stato})
+        (gare if cat == "gara" else avvisi).append(row)
+    return {
+        "fonte": {"id": str(src.id), "nome": src.name, "url": src.base_url}, "giorni": giorni,
+        "gare": gare, "avvisi": avvisi, "esiti": esiti, "non_evidenziate": altre,
+    }
+
+
 @router.get("/scans/all")
 async def all_scans_history(
     limit: int = Query(40, ge=1, le=200),

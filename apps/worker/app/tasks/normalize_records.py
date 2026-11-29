@@ -28,6 +28,7 @@ from app.domain.classification import classify_stato_procedurale, classify_tipo_
 from app.domain.normalization import NormalizerInput, normalize
 from shared_models import Entity, JobRun, ProcurementRecord, RawRecord, Source
 from shared_models.regions import entity_key, infer_region, normalize_region
+from shared_models.relevance import structured_deadline_state
 from shared_models.services import configure as configure_services
 from shared_models.services import detect_services, parse_enabled
 from sqlalchemy import select
@@ -148,8 +149,11 @@ async def _upsert(
         detect_services(f"{normalized.descrizione or ''} {raw.raw_title or ''} {raw.raw_body or ''}")
     ) or None
 
+    confirmed = structured_deadline_state(extracted.get("extracted_by"), normalized.scadenza)
     if existing:
         _merge_fields(existing, normalized, stato=stato, tipo=tipo, now=now)
+        if confirmed and not existing.verifica_esito:
+            existing.verifica_esito = confirmed
         if regione and not existing.regione:
             existing.regione = regione
         if extracted_atto_tipo and not existing.atto_tipo:
@@ -177,6 +181,7 @@ async def _upsert(
         source_priority_rank=normalized.source_priority_rank,
         stato_procedurale=stato,
         tipo_novita=tipo,
+        verifica_esito=confirmed,
         flag_concessione_ambito=normalized.flag_concessione_ambito,
         flag_ppp_doppio_oggetto=normalized.flag_ppp_doppio_oggetto,
         flag_in_house_ambito=normalized.flag_in_house_ambito,

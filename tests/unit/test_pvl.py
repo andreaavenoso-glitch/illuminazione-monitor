@@ -113,3 +113,19 @@ def test_broad_cpv_notices_are_kept_only_if_the_text_is_about_lighting():
     s = S()
     res = _run(c.persist(s, [lighting, other, strict]))
     assert res.valid == 2 and {r.raw_url.rsplit("/", 1)[-1] for r in s.added} == {"l", "s"}
+
+
+def test_a_structured_deadline_from_an_official_portal_counts_as_confirmed():
+    from datetime import date
+
+    from shared_models.relevance import record_state, structured_deadline_state
+
+    today = date(2026, 11, 29)
+    assert structured_deadline_state("pvl-api-direct", date(2027, 1, 15), today) == "aperto"
+    assert structured_deadline_state("ted-api-direct", datetime(2026, 12, 1, tzinfo=UTC), today) == "aperto"
+    assert structured_deadline_state("pvl-api-direct", date(2026, 11, 1), today) is None   # already over
+    assert structured_deadline_state("pvl-api-direct", None, today) is None                # no deadline given
+    assert structured_deadline_state("rules", date(2027, 1, 15), today) is None            # read from a page: to be verified
+    # ... and it is what the state of a tender needs to be "open"
+    assert record_state("gara", date(2027, 1, 15), None, "https://x", "aperto", today)[0] == "aperto"
+    assert record_state("gara", date(2027, 1, 15), None, "https://x", None, today)[0] == "da_verificare"

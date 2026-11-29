@@ -268,6 +268,18 @@ def old_cig(cig: str | None) -> bool:
     return len(c) == 10 and c[0] in "0123456789Z"
 
 
+STRUCTURED_SOURCES_SUFFIX = "-api-direct"  # extracted_by of the official portals read through their own API (PVL, TED)
+
+
+def structured_deadline_state(extracted_by: str | None, scadenza: date | datetime | None, today: date | None = None) -> str | None:
+    """"aperto" for a notice whose deadline comes STRUCTURED from an official portal and is still ahead: that date is the
+    portal's own datum, there is no page to read to confirm it. None otherwise (the state is left to the verification)."""
+    if not (extracted_by or "").endswith(STRUCTURED_SOURCES_SUFFIX):
+        return None
+    deadline = _as_date(scadenza)
+    return "aperto" if deadline is not None and deadline >= (today or today_utc()) else None
+
+
 def record_state(
     category: str | None,
     scadenza: date | datetime | None,

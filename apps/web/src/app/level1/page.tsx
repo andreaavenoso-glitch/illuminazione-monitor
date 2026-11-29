@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { api } from "@/lib/api";
 import { getUser, hasRole } from "@/lib/auth";
+import { Level1Fonte } from "@/components/Level1Fonte";
 import type { Level1Overview } from "@/lib/regions";
 
 function fmt(d: string | null): string {
@@ -25,6 +26,7 @@ export default function Level1Page() {
   const qc = useQueryClient();
   const admin = hasRole(getUser(), "admin");
   const [msg, setMsg] = useState<string | null>(null);
+  const [tab, setTab] = useState<string>("panoramica");
   const { data, isLoading } = useQuery({
     queryKey: ["level1"],
     queryFn: () => api.get<Level1Overview>("/level1"),
@@ -64,6 +66,18 @@ export default function Level1Page() {
       {msg && <p className="text-sm text-neutral-600 dark:text-neutral-300">{msg}</p>}
       {isLoading && <p className="text-sm text-neutral-500">Caricamento…</p>}
       {data && (
+        <div className="flex flex-wrap gap-1 border-b border-neutral-200 pb-2 dark:border-neutral-800">
+          {[{ id: "panoramica", nome: "Panoramica", n: data.novita_24h.length }, ...data.fonti.map((f) => ({ id: f.id, nome: f.nome, n: f.raw_24h }))].map((t) => (
+            <button key={t.id} onClick={() => setTab(t.id)}
+              className={`rounded-lg px-3 py-1.5 text-sm transition ${tab === t.id ? "bg-brand-50 font-medium text-brand-700 dark:bg-brand-900/40 dark:text-brand-200" : "text-neutral-600 hover:bg-neutral-100 dark:text-neutral-400 dark:hover:bg-neutral-800"}`}>
+              {t.nome}
+              {t.n > 0 && <span className="ml-1.5 rounded-full bg-sky-100 px-1.5 text-xs text-sky-800 dark:bg-sky-950 dark:text-sky-200" title="nuovi nelle ultime 24 ore">{t.n}</span>}
+            </button>
+          ))}
+        </div>
+      )}
+      {data && tab !== "panoramica" && data.fonti.find((f) => f.id === tab) && <Level1Fonte key={tab} fonte={data.fonti.find((f) => f.id === tab)!} />}
+      {data && tab === "panoramica" && (
         <>
           <p className="text-sm">
             Record assegnati a una regione (ultimi 60 giorni): <b>{data.record_assegnati_a_regione}</b> · senza regione
