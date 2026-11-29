@@ -26,7 +26,7 @@ SERVICES: tuple[Service, ...] = (
         "illuminazione pubblica", "pubblica illuminazione", "illuminazione comunale", "illuminazione stradale",
         "impianti di illuminazione", "impianto di illuminazione", "punti luce", "punto luce",
         "corpi illuminanti", "apparecchi illuminanti", "sostituzione corpi", "retrofit", "relamping",
-        "servizio luce", "telegestione", "inquinamento luminoso", "conduzione e manutenzione",
+        "servizio luce", "telegestione", "inquinamento luminoso",
         "illuminazione led", "riqualificazione illuminazione", "pali di illuminazione", "pali illuminazione",
         "global service illuminazione", "accordo quadro illuminazione", "led",
     )),

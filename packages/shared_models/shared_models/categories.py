@@ -77,14 +77,15 @@ PRE_GARA_KEYWORDS = PPP_KEYWORDS + [
 # these are the maintenance / replacement / efficiency wordings found in real
 # notices (qualenergia.it listings): "manutenzione impianti di illuminazione
 # pubblica", "sostituzione corpi illuminanti", "moduli retrofit a led",
-# "conduzione e manutenzione", "gestione servizio illuminazione pubblica".
+# "gestione servizio illuminazione pubblica". ("conduzione e manutenzione" alone is NOT a lighting wording: it matched helicopter
+# plants and HVAC contracts in a real day of notices.)
 LIGHTING_KEYWORDS = [
     "illuminazione pubblica", "pubblica illuminazione", "illuminazione comunale",
     "illuminazione stradale", "impianti di illuminazione", "impianto di illuminazione",
     "punti luce", "punto luce", "corpi illuminanti", "apparecchi illuminanti",
     "sostituzione corpi", "retrofit", "relamping", "servizio luce",
     "efficientamento energetico", "riqualificazione energetica", "telegestione",
-    "inquinamento luminoso", "conduzione e manutenzione", "illuminazione led",
+    "inquinamento luminoso", "illuminazione led",
     "impianti semaforici", "led",
 ]
 
