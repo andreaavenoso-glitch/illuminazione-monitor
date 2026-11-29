@@ -69,8 +69,9 @@ WATCHLIST_ENTITIES: list[tuple[str, str, str, str]] = [
 # Spec §11 — sources across 3 tiers. source_priority_rank follows §9.2.
 SOURCES: list[dict] = [
     # Tier official
-    {"name": "ANAC Pubblicità Legale", "source_type": "official", "platform_type": "anac",
-     "base_url": "https://dati.anticorruzione.it", "priority": "A",
+    # The national DAILY source: the legal-publicity platform (PVL), searched by publication date and CPV.
+    {"name": "ANAC Pubblicità Legale", "source_type": "official", "platform_type": "pvl",
+     "base_url": "https://pubblicitalegale.anticorruzione.it", "priority": "A",
      "source_priority_rank": 5, "reliability_score": 0.95, "publication_model": "rest_api"},
     {"name": "BDNCP", "source_type": "official", "platform_type": "bdncp",
      "base_url": "https://dati.anticorruzione.it/opendata", "priority": "A",

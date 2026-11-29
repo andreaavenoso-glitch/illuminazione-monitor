@@ -28,7 +28,7 @@ from shared_models import (
 from shared_models.categories import CATEGORIES, categorize_record
 from shared_models.pregara import pregara_tipi
 from shared_models.referenti_logic import affidabilita, azione, press_search_url
-from shared_models.regions import REGIONS, normalize_region
+from shared_models.regions import REGIONS, normalize_region, region_from_nuts
 from shared_models.relevance import (
     APERTO,
     DA_VERIFICARE,
@@ -235,6 +235,51 @@ async def active_scans(
         ).scalar_one()
         out.append({"region": run.region, "total": run.total, "done": done})
     return out
+
+
+@router.get("/scans/all")
+async def all_scans_history(
+    limit: int = Query(40, ge=1, le=200),
+    _: User = Depends(current_user),
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    """The overall history: the collections made on the regions (all of them) and the daily runs of the national sources."""
+    runs = (await session.execute(select(ScanRun).order_by(ScanRun.started_at.desc()).limit(limit))).scalars().all()
+    costs = dict(
+        (await session.execute(
+            select(ApiUsage.run_id, func.coalesce(func.sum(ApiUsage.cost_usd), 0))
+            .where(ApiUsage.run_id.in_([r.id for r in runs])).group_by(ApiUsage.run_id)
+        )).all()
+    ) if runs else {}
+    per_run: dict = {}
+    if runs:
+        for run_id, st, n, found in (await session.execute(
+            select(ScanItem.run_id, ScanItem.status, func.count(), func.coalesce(func.sum(ScanItem.records_found), 0))
+            .where(ScanItem.run_id.in_([r.id for r in runs])).group_by(ScanItem.run_id, ScanItem.status)
+        )).all():
+            d = per_run.setdefault(run_id, {"comuni": 0, "letti": 0, "errori": 0, "record": 0})
+            d["comuni"] += n
+            d["letti"] += n if st == "done" else 0
+            d["errori"] += n if st == "error" else 0
+            d["record"] += int(found or 0)
+    raccolte = [{
+        "id": str(r.id), "regione": r.region or "tutte le regioni", "iniziata": r.started_at, "finita": r.ended_at,
+        "stato": r.status, "comuni": per_run.get(r.id, {}).get("comuni", r.total), "letti": per_run.get(r.id, {}).get("letti", 0),
+        "errori": per_run.get(r.id, {}).get("errori", 0), "record": per_run.get(r.id, {}).get("record", 0),
+        "costo_usd": float(costs.get(r.id) or 0), "origine": "lettura dal PC" if (r.config or {}).get("import_browser") else "raccolta",
+    } for r in runs]
+    jobs = (
+        await session.execute(
+            select(JobRun, Source.name).join(Source, JobRun.source_id == Source.id)
+            .where(Source.regione.is_(None), Source.source_type == "official")
+            .order_by(JobRun.started_at.desc()).limit(limit)
+        )
+    ).all()
+    nazionali = [{
+        "fonte": name, "iniziata": j.started_at, "finita": j.ended_at, "stato": j.status,
+        "trovati": j.records_found, "validi": j.records_valid, "errore": j.error_message,
+    } for j, name in jobs]
+    return {"raccolte": raccolte, "nazionali": nazionali}
 
 
 @router.get("/{region}")
@@ -1107,6 +1152,33 @@ async def level1_overview(
             )
         ).all()
     )
+    day_ago = datetime.now(tz=UTC) - timedelta(hours=24)
+    raw_24h = dict(
+        (
+            await session.execute(
+                select(RawRecord.source_id, func.count())
+                .where(RawRecord.fetched_at >= day_ago, RawRecord.source_id.in_([s.id for s in sources] or [None]))
+                .group_by(RawRecord.source_id)
+            )
+        ).all()
+    )
+    names = {s.id: s.name for s in sources}
+    novita_rows = (
+        await session.execute(
+            select(RawRecord)
+            .where(RawRecord.fetched_at >= day_ago, RawRecord.source_id.in_([s.id for s in sources] or [None]))
+            .order_by(RawRecord.fetched_at.desc()).limit(40)
+        )
+    ).scalars().all()
+    novita = []
+    for r in novita_rows:
+        x = r.extracted_json or {}
+        novita.append({
+            "titolo": r.raw_title, "url": r.raw_url, "fonte": names.get(r.source_id), "ente": x.get("ente"),
+            "tipo": x.get("atto_tipo"), "cig": x.get("cig"), "scadenza": x.get("scadenza"),
+            "regione": normalize_region(x.get("regione")) or region_from_nuts(x.get("nuts")),
+            "pubblicato": r.raw_date,
+        })
     out = []
     for s in sources:
         last = (
@@ -1117,7 +1189,7 @@ async def level1_overview(
         out.append({
             "id": str(s.id), "nome": s.name, "url": s.base_url, "active": s.active,
             "affidabilita": float(s.reliability_score), "last_checked_at": s.last_checked_at,
-            "raw_7gg": raw_counts.get(s.id, 0),
+            "raw_7gg": raw_counts.get(s.id, 0), "raw_24h": raw_24h.get(s.id, 0),
             "ultimo_run": None if last is None else {
                 "status": last.status, "found": last.records_found, "valid": last.records_valid,
                 "errore": last.error_message, "at": last.started_at,
@@ -1131,4 +1203,7 @@ async def level1_overview(
             )
         )
     ).scalar_one()
-    return {"fonti": out, "record_assegnati_a_regione": routed, "record_senza_regione": unrouted}
+    return {
+        "fonti": out, "record_assegnati_a_regione": routed, "record_senza_regione": unrouted,
+        "novita_24h": novita, "esecuzione": "ogni giorno alle 05:00 (prima fase della pipeline giornaliera)",
+    }

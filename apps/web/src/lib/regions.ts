@@ -213,13 +213,36 @@ export interface Level1Source {
   affidabilita: number;
   last_checked_at: string | null;
   raw_7gg: number;
+  raw_24h: number;
   ultimo_run: { status: string; found: number; valid: number; errore: string | null; at: string } | null;
+}
+
+export interface Level1Novita {
+  titolo: string | null;
+  url: string;
+  fonte: string | null;
+  ente: string | null;
+  tipo: string | null;
+  cig: string | null;
+  scadenza: string | null;
+  regione: string | null;
+  pubblicato: string | null;
 }
 
 export interface Level1Overview {
   fonti: Level1Source[];
   record_assegnati_a_regione: number;
   record_senza_regione: number;
+  novita_24h: Level1Novita[];
+  esecuzione: string;
+}
+
+export interface StoricoOverview {
+  raccolte: {
+    id: string; regione: string; iniziata: string; finita: string | null; stato: string; comuni: number; letti: number;
+    errori: number; record: number; costo_usd: number; origine: string;
+  }[];
+  nazionali: { fonte: string; iniziata: string; finita: string | null; stato: string; trovati: number; validi: number; errore: string | null }[];
 }
 
 export const STATO_LABEL = { ok: "raggiungibile", failing: "non raggiungibile", unchecked: "non verificato" } as const;

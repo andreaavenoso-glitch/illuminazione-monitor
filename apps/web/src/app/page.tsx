@@ -1,6 +1,6 @@
 import { redirect } from "next/navigation";
 
-// La pagina iniziale e' la vista per regioni (Italia -> Regione -> Comuni).
+// La pagina iniziale e' l'analisi giornaliera dei portali nazionali (poi Regioni, Sintesi giornaliera, Storico).
 export default function HomePage() {
-  redirect("/regions");
+  redirect("/level1");
 }
