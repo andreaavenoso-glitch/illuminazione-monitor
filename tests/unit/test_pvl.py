@@ -173,3 +173,26 @@ def test_ted_asks_for_the_lighting_and_the_energy_groups_and_filters_the_broad_o
     s = S()
     res = _run(c.persist(s, drafts))
     assert res.valid == 2 and {r.raw_url.rsplit("/", 2)[-2] for r in s.added} == {"1-2026", "2-2026"}
+
+
+def test_expired_notices_are_skipped_at_collection():
+    from app.collectors.pvl import is_expired
+
+    today = datetime(2026, 11, 29, tzinfo=UTC)
+    assert is_expired({"scadenza": "2026-11-20", "atto_tipo": "bando_gara"}, today) is True
+    assert is_expired({"scadenza": "2026-11-29", "atto_tipo": "bando_gara"}, today) is False     # expires today: still open
+    assert is_expired({"scadenza": "2027-01-15", "atto_tipo": "manifestazione_interesse"}, today) is False
+    assert is_expired({"scadenza": None, "atto_tipo": "avviso_preinformazione"}, today) is False  # no deadline: kept
+    assert is_expired({"scadenza": "2026-01-01", "atto_tipo": "esito"}, today) is False           # a result has no deadline to pass
+
+
+def test_fetch_does_not_keep_the_expired_ones(httpx_mock, monkeypatch):
+    import app.collectors.pvl as pvl
+
+    monkeypatch.setattr(pvl, "PAUSE_S", 0)
+    old = notice(id_="old", scadenza="2020-01-01T12:00:00.000+00:00")
+    fresh = notice(id_="new", scadenza="2099-01-01T12:00:00.000+00:00")
+    httpx_mock.add_response(json={"content": [old, fresh], "count": 2})
+    httpx_mock.add_response(json={"content": [], "count": 0})
+    c = PVLCollector(__import__("uuid").uuid4(), "https://pubblicitalegale.anticorruzione.it")
+    assert [d.raw_url.rsplit("/", 1)[-1] for d in _run(c.fetch())] == ["new"]

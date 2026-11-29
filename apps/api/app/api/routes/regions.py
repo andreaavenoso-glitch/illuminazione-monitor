@@ -36,6 +36,7 @@ from shared_models.relevance import (
     act_signature,
     collapse_duplicates,
     record_state,
+    structured_deadline_state,
     today_utc,
 )
 from sqlalchemy import func, select
@@ -271,7 +272,7 @@ async def level1_procedure(
     today = today_utc()
     gare: list[dict] = []
     avvisi: list[dict] = []
-    esiti = altre = 0
+    esiti = altre = scadute = 0
     seen: set[str] = set()
     for raw in raws:
         if raw.raw_url in seen:
@@ -297,7 +298,14 @@ async def level1_procedure(
 
             if cat and not (x.get("perimeter_prevalidated") or detect_services(f"{raw.raw_title or ''} {raw.raw_body or ''}")):
                 cat = None  # in none of the services: not highlighted
-            stato = DA_VERIFICARE if cat else None
+            deadline = None
+            if x.get("scadenza"):
+                try:
+                    deadline = datetime.fromisoformat(str(x["scadenza"])[:10]).replace(tzinfo=UTC)
+                except ValueError:
+                    deadline = None
+            confirmed = structured_deadline_state(x.get("extracted_by"), deadline, today)
+            stato = record_state(cat, deadline, raw.raw_date, raw.raw_url, confirmed, today, x.get("cig"))[0] if cat else None
             row = {
                 "id": None, "titolo": raw.raw_title, "ente": x.get("ente"), "regione": normalize_region(x.get("regione")) or region_from_nuts(x.get("nuts")),
                 "cig": x.get("cig"), "importo": x.get("importo"), "scadenza": x.get("scadenza"), "pubblicato": raw.raw_date, "url": raw.raw_url,
@@ -306,11 +314,14 @@ async def level1_procedure(
         if cat is None:
             altre += 1
             continue
+        if stato == SCADUTO:  # expired: skipped, only counted
+            scadute += 1
+            continue
         row.update({"categoria": cat, "stato": stato})
         (gare if cat == "gara" else avvisi).append(row)
     return {
         "fonte": {"id": str(src.id), "nome": src.name, "url": src.base_url}, "giorni": giorni,
-        "gare": gare, "avvisi": avvisi, "esiti": esiti, "non_evidenziate": altre,
+        "gare": gare, "avvisi": avvisi, "esiti": esiti, "non_evidenziate": altre, "scadute": scadute,
     }
 
 
@@ -1248,8 +1259,17 @@ async def level1_overview(
         )
     ).scalars().all()
     novita = []
+    today_iso = today_utc().isoformat()
     for r in novita_rows:
         x = r.extracted_json or {}
+        if x.get("atto_tipo") == "esito":
+            continue  # a result: not an opportunity
+        if x.get("scadenza") and str(x["scadenza"])[:10] < today_iso:
+            continue  # expired: skipped
+        from shared_models.services import detect_services
+
+        if not (x.get("perimeter_prevalidated") or detect_services(f"{r.raw_title or ''} {r.raw_body or ''}")):
+            continue  # none of the services: not highlighted
         novita.append({
             "titolo": r.raw_title, "url": r.raw_url, "fonte": names.get(r.source_id), "ente": x.get("ente"),
             "tipo": x.get("atto_tipo"), "cig": x.get("cig"), "scadenza": x.get("scadenza"),

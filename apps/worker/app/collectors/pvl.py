@@ -167,6 +167,15 @@ def draft_from_notice(n: dict[str, Any], *, prevalidated: bool) -> RawRecordDraf
     )
 
 
+def is_expired(extracted: dict[str, Any], today: datetime | None = None) -> bool:
+    """A notice whose deadline (ISO date) has already passed: not an opportunity any more, it is not kept. Results
+    (esiti) and notices with no deadline are kept: they have none to pass."""
+    deadline = extracted.get("scadenza")
+    if not deadline or extracted.get("atto_tipo") == "esito":
+        return False
+    return str(deadline)[:10] < (today or datetime.now(tz=UTC)).date().isoformat()
+
+
 def search_params(cpv: list[str], start: datetime, end: datetime, page: int) -> str:
     return urlencode({
         "page": page, "pageSize": PAGE_SIZE, "dataPubblicazioneStart": start.strftime("%d/%m/%Y"),
@@ -214,7 +223,7 @@ class PVLCollector(BaseCollector):
             for group, prevalidated in ((STRICT_CPV, True), (BROAD_CPV, False)):
                 for notice in await self._search(http, group, start, end):
                     d = draft_from_notice(notice, prevalidated=prevalidated)
-                    if d is not None and d.raw_url not in seen:
+                    if d is not None and not is_expired(d.extracted) and d.raw_url not in seen:
                         seen.add(d.raw_url)
                         drafts.append(d)
         return drafts

@@ -113,8 +113,8 @@ export function Level1Fonte({ fonte }: { fonte: Level1Source }) {
           <Tabella titolo="Gare" righe={data.gare} vuoto="Nessuna gara evidenziata in questo periodo." />
           <Tabella titolo="Avvisi (pre-gare e manifestazioni di interesse)" righe={data.avvisi} vuoto="Nessun avviso evidenziato in questo periodo." />
           <p className="text-xs text-neutral-500">
-            Evidenziate = nel perimetro dei servizi e con una categoria. Non mostrate: {data.esiti} esiti di aggiudicazione e {data.non_evidenziate} avvisi
-            fuori perimetro, ricevuti dalla fonte nello stesso periodo.
+            Evidenziate = nel perimetro dei servizi e con una categoria. Non mostrate: {data.scadute} procedure già scadute (saltate), {data.esiti} esiti di
+            aggiudicazione e {data.non_evidenziate} avvisi fuori perimetro, ricevuti dalla fonte nello stesso periodo.
           </p>
         </>
       )}

@@ -251,6 +251,7 @@ export interface Level1Procedure {
   avvisi: Level1Procedura[];
   esiti: number;
   non_evidenziate: number;
+  scadute: number;
 }
 
 export interface Level1Overview {

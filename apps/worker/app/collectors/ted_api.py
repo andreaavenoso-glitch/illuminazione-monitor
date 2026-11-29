@@ -76,8 +76,10 @@ class TEDCollector(BaseCollector):
                     continue
 
         drafts: list[RawRecordDraft] = []
+        from app.collectors.pvl import is_expired
+
         for prevalidated, notices in groups:
-            drafts.extend(self._drafts(notices, prevalidated))
+            drafts.extend(d for d in self._drafts(notices, prevalidated) if not is_expired(d.extracted))  # expired: skipped
         return drafts
 
     def _drafts(self, notices: list[dict], prevalidated: bool) -> list[RawRecordDraft]:
