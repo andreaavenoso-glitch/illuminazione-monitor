@@ -196,3 +196,17 @@ def test_fetch_does_not_keep_the_expired_ones(httpx_mock, monkeypatch):
     httpx_mock.add_response(json={"content": [], "count": 0})
     c = PVLCollector(__import__("uuid").uuid4(), "https://pubblicitalegale.anticorruzione.it")
     assert [d.raw_url.rsplit("/", 1)[-1] for d in _run(c.fetch())] == ["new"]
+
+
+def test_the_email_of_a_national_procedure_carries_cig_amount_and_source():
+    from datetime import date
+
+    from app.services.email_template import build_email
+
+    kw = dict(categoria="gara", ente="COMUNE DI CAMOGLI", descrizione="Servizio di illuminazione pubblica", link="https://pvl/bandi/1",
+              scadenza=date(2027, 1, 19), visto_il=date(2026, 11, 29), servizi=["illuminazione_pubblica"], provincia="GE", campi=None,
+              referenti=[], pec=None, today=date(2026, 11, 29))
+    with_data = build_email(**kw, cig="B123456789", importo=6471400, fonte="ANAC Pubblicità Legale")["corpo"]
+    assert "CIG: B123456789" in with_data and "Importo: € 6.471.400" in with_data and "Fonte: ANAC Pubblicità Legale" in with_data
+    plain = build_email(**kw)["corpo"]
+    assert "CIG:" not in plain and "Fonte:" not in plain  # the e-mails of the regions are unchanged

@@ -1,9 +1,10 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { api } from "@/lib/api";
 import { getUser, hasRole } from "@/lib/auth";
+import { EmailDraftBox, type EmailDraft } from "@/components/EmailDraftBox";
 import { KpiTile, StackedBar } from "@/components/ui";
 import type { Level1Procedura, Level1Procedure, Level1Run, Level1Source } from "@/lib/regions";
 
@@ -23,32 +24,52 @@ function daysLeft(d: string | null): string | null {
   return n < 0 ? "scaduta" : n === 0 ? "scade oggi" : `fra ${n} g`;
 }
 
-function Tabella({ titolo, righe, vuoto }: { titolo: string; righe: Level1Procedura[]; vuoto: string }) {
+function Tabella({
+  titolo, righe, vuoto, bozza, onEmail, onChange, copied, onCopied, onCopyError, onClose, busy,
+}: {
+  titolo: string; righe: Level1Procedura[]; vuoto: string; bozza: { id: string; draft: EmailDraft } | null;
+  onEmail: (r: Level1Procedura) => void; onChange: (d: EmailDraft) => void; copied: boolean; onCopied: () => void;
+  onCopyError: () => void; onClose: () => void; busy: string | null;
+}) {
   return (
     <section>
       <h3 className="mb-2 text-sm font-semibold text-neutral-600 dark:text-neutral-300">{titolo} ({righe.length})</h3>
       {righe.length === 0 ? <p className="text-sm text-neutral-500">{vuoto}</p> : (
         <table className="w-full text-left text-sm">
           <thead className="text-xs text-neutral-500">
-            <tr><th className="py-1">Stato</th><th>Ente</th><th>Oggetto</th><th>Regione</th><th>Importo</th><th>Scadenza</th><th>Pubblicato</th></tr>
+            <tr><th className="py-1">Stato</th><th>Ente</th><th>Oggetto</th><th>Regione</th><th>Importo</th><th>Scadenza</th><th>Pubblicato</th><th></th></tr>
           </thead>
           <tbody>
             {righe.map((r, i) => {
               const st = STATO[r.stato ?? "da_verificare"];
               const left = daysLeft(r.scadenza);
               return (
-                <tr key={`${r.url}-${i}`} className="border-t align-top dark:border-neutral-800">
-                  <td className="py-1.5"><span className={`rounded-full px-2 py-0.5 text-xs ${st.cls}`}>{st.label}</span></td>
-                  <td>{r.ente ?? "—"}</td>
-                  <td className="max-w-xl">
-                    <a href={r.url} target="_blank" rel="noreferrer" className="underline">{r.titolo ?? r.url}</a>
-                    <div className="text-xs text-neutral-500">{CAT[r.categoria]}{r.cig ? ` · CIG ${r.cig}` : ""}</div>
-                  </td>
-                  <td>{r.regione ?? <span className="text-amber-700">da assegnare</span>}</td>
-                  <td>{euro(r.importo)}</td>
-                  <td>{day(r.scadenza)}{left && <div className="text-xs text-neutral-500">{left}</div>}</td>
-                  <td className="text-xs">{day(r.pubblicato)}</td>
-                </tr>
+                <Fragment key={`${r.url}-${i}`}>
+                  <tr className="border-t align-top dark:border-neutral-800">
+                    <td className="py-1.5"><span className={`rounded-full px-2 py-0.5 text-xs ${st.cls}`}>{st.label}</span></td>
+                    <td>{r.ente ?? "—"}</td>
+                    <td className="max-w-xl">
+                      <a href={r.url} target="_blank" rel="noreferrer" className="underline">{r.titolo ?? r.url}</a>
+                      <div className="text-xs text-neutral-500">{CAT[r.categoria]}{r.cig ? ` · CIG ${r.cig}` : ""}</div>
+                    </td>
+                    <td>{r.regione ?? <span className="text-amber-700">da assegnare</span>}</td>
+                    <td>{euro(r.importo)}</td>
+                    <td>{day(r.scadenza)}{left && <div className="text-xs text-neutral-500">{left}</div>}</td>
+                    <td className="text-xs">{day(r.pubblicato)}</td>
+                    <td>
+                      <button type="button" disabled={!r.id || busy === r.id} onClick={() => onEmail(r)}
+                        title={r.id ? "Prepara l'e-mail di segnalazione" : "In attesa di normalizzazione: disponibile tra poco"}
+                        className="rounded-lg border px-2 py-0.5 text-xs hover:bg-neutral-100 disabled:opacity-40 dark:hover:bg-neutral-800">
+                        {busy === r.id ? "…" : "E-mail"}
+                      </button>
+                    </td>
+                  </tr>
+                  {bozza && bozza.id === r.id && (
+                    <tr><td colSpan={8}>
+                      <EmailDraftBox draft={bozza.draft} onChange={onChange} copied={copied} onCopied={onCopied} onCopyError={onCopyError} onClose={onClose} />
+                    </td></tr>
+                  )}
+                </Fragment>
               );
             })}
           </tbody>
@@ -139,6 +160,27 @@ export function Level1Fonte({ fonte }: { fonte: Level1Source }) {
   const admin = hasRole(getUser(), "admin");
   const [giorni, setGiorni] = useState(30);
   const [msg, setMsg] = useState<string | null>(null);
+  const [bozza, setBozza] = useState<{ id: string; draft: EmailDraft } | null>(null);
+  const [copied, setCopied] = useState(false);
+  const [busy, setBusy] = useState<string | null>(null);
+  const apriEmail = async (r: Level1Procedura) => {
+    if (!r.id) return;
+    setBusy(r.id);
+    setMsg(null);
+    try {
+      const d = await api.get<{ oggetto: string; corpo: string }>(`/level1/records/${r.id}/email?fonte=${encodeURIComponent(fonte.nome)}`);
+      setBozza({ id: r.id, draft: { id: r.id, ...d } });
+      setCopied(false);
+    } catch (e) {
+      setMsg(`E-mail non generata: ${(e as Error).message}`);
+    } finally {
+      setBusy(null);
+    }
+  };
+  const emailProps = {
+    bozza, busy, copied, onEmail: apriEmail, onCopied: () => setCopied(true), onCopyError: () => setMsg("Copia non riuscita: seleziona il testo e copialo a mano."),
+    onClose: () => setBozza(null), onChange: (d: EmailDraft) => setBozza((b) => (b ? { ...b, draft: d } : b)),
+  };
   const { data, isLoading, error } = useQuery({
     queryKey: ["level1-fonte", fonte.id, giorni],
     queryFn: () => api.get<Level1Procedure>(`/level1/${fonte.id}/procedure?giorni=${giorni}`),
@@ -178,8 +220,8 @@ export function Level1Fonte({ fonte }: { fonte: Level1Source }) {
       {data && <Riepilogo data={data} />}
       {data && (
         <>
-          <Tabella titolo="Gare" righe={data.gare} vuoto="Nessuna gara evidenziata in questo periodo." />
-          <Tabella titolo="Avvisi (pre-gare e manifestazioni di interesse)" righe={data.avvisi} vuoto="Nessun avviso evidenziato in questo periodo." />
+          <Tabella titolo="Gare" righe={data.gare} vuoto="Nessuna gara evidenziata in questo periodo." {...emailProps} />
+          <Tabella titolo="Avvisi (pre-gare e manifestazioni di interesse)" righe={data.avvisi} vuoto="Nessun avviso evidenziato in questo periodo." {...emailProps} />
           <p className="text-xs text-neutral-500">
             Evidenziate = nel perimetro dei servizi e con una categoria. Non mostrate: {data.scadute} procedure già scadute (saltate), {data.esiti} esiti di
             aggiudicazione e {data.non_evidenziate} avvisi fuori perimetro, ricevuti dalla fonte nello stesso periodo.

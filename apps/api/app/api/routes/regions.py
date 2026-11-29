@@ -244,6 +244,20 @@ _RAW_ATTO_TO_CATEGORY = {
 }
 
 
+@level1_router.get("/records/{record_id}/email")
+async def level1_record_email(
+    record_id: UUID,
+    fonte: str | None = Query(None, max_length=120),
+    _: User = Depends(current_user),
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    """The draft e-mail of a procedure shown in a national portal's tab (the region may still be unassigned)."""
+    rec = await session.get(ProcurementRecord, record_id)
+    if rec is None:
+        raise HTTPException(status_code=404, detail="Procedura non trovata")
+    return await _record_email_draft(session, rec, normalize_region(rec.regione), fonte=fonte or "portale nazionale")
+
+
 @level1_router.get("/{source_id}/procedure")
 async def level1_procedure(
     source_id: UUID,
@@ -933,27 +947,17 @@ async def find_referenti_endpoint(
     return {"status": "dispatched", "ente": rec.ente, "task_id": dispatch_find_referenti(record_id)}
 
 
-@router.get("/{region}/records/{record_id}/email")
-async def record_email(
-    region: str,
-    record_id: UUID,
-    _: User = Depends(current_user),
-    session: AsyncSession = Depends(get_session),
-) -> dict:
-    """Draft of a standard e-mail with the main elements of this notice (editable before sending)."""
+async def _record_email_draft(session: AsyncSession, rec: ProcurementRecord, region: str | None, fonte: str | None = None) -> dict:
+    """The draft e-mail of a notice (shared by the region page and the national portals)."""
     from app.services.email_template import build_email
 
-    region = _canonical(region)
-    rec = await session.get(ProcurementRecord, record_id)
-    if rec is None or normalize_region(rec.regione) != region:
-        raise HTTPException(status_code=404, detail="Record non trovato in questa regione")
     cat = _record_category(rec) or "gara"
-    people = (
-        await session.execute(select(Referente).where(Referente.ente == rec.ente, Referente.regione == region))
-    ).scalars().all()
-    ent = (
-        await session.execute(select(Entity).where(Entity.name == rec.ente, Entity.region == region))
-    ).scalar_one_or_none()
+    pq = select(Referente).where(Referente.ente == rec.ente)
+    eq = select(Entity).where(Entity.name == rec.ente)
+    if region:
+        pq, eq = pq.where(Referente.regione == region), eq.where(Entity.region == region)
+    people = (await session.execute(pq)).scalars().all()
+    ent = (await session.execute(eq.limit(1))).scalars().first()
     an = (
         await session.execute(select(AnalisiRecord).where(AnalisiRecord.procurement_record_id == rec.id))
     ).scalar_one_or_none()
@@ -967,10 +971,26 @@ async def record_email(
              "stato": p.stato}
             for p in people if p.ruolo != "ente"
         ],
-        pec=pec, today=today_utc(),
+        pec=pec, today=today_utc(), cig=rec.cig, importo=float(rec.importo) if rec.importo is not None else None, fonte=fonte,
     )
     await _stamp(session, rec.id, "email_il")
     return draft
+
+
+@router.get("/{region}/records/{record_id}/email")
+async def record_email(
+    region: str,
+    record_id: UUID,
+    _: User = Depends(current_user),
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    """Draft of a standard e-mail with the main elements of this notice (editable before sending)."""
+
+    region = _canonical(region)
+    rec = await session.get(ProcurementRecord, record_id)
+    if rec is None or normalize_region(rec.regione) != region:
+        raise HTTPException(status_code=404, detail="Record non trovato in questa regione")
+    return await _record_email_draft(session, rec, region)
 
 
 @router.get("/{region}/records/{record_id}/slide.pptx")

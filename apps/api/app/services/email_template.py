@@ -95,8 +95,12 @@ def build_email(
     referenti: list[dict],
     pec: str | None,
     today: date,
+    cig: str | None = None,
+    importo: float | None = None,
+    fonte: str | None = None,
 ) -> dict[str, str]:
-    """{"oggetto", "corpo"}."""
+    """{"oggetto", "corpo"}. ``cig``, ``importo`` and ``fonte`` come with the notices of the national portals (they carry them
+    structured); the analysis of the documents adds the rest."""
     tipo = TIPO.get(categoria, "Avviso")
     scad = _d(scadenza)
     titolo = " ".join((descrizione or "").split())
@@ -114,6 +118,10 @@ def build_email(
     ]
     if servizi:
         righe.append("Servizi: " + ", ".join(SERVIZIO_LABEL.get(s, s) for s in servizi))
+    if cig:
+        righe.append(f"CIG: {cig}")
+    if importo:
+        righe.append("Importo: € " + f"{importo:,.0f}".replace(",", "."))
     if scad:
         giorni = (scad - today).days
         righe.append(f"Scadenza: {scad:%d/%m/%Y}" + (f" (tra {giorni} giorni)" if giorni >= 0 else " (SCADUTA)"))
@@ -123,6 +131,8 @@ def build_email(
     if visto:
         righe.append(f"Individuato il: {visto:%d/%m/%Y}")
     righe.append(f"Documento: {link}")
+    if fonte:
+        righe.append(f"Fonte: {fonte}")
 
     if categoria == "pre_gara":
         keys = (campi or {}).get("pregara_tipi", {}).get("valore") or pregara_tipi(titolo)
