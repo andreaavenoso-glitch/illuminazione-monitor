@@ -81,3 +81,12 @@ def test_pick_comune_prefers_the_ipa_name_over_a_plain_leftover():
     assert pick_comune(c, "Arluno")[0] == 2            # both match exactly: the "Comune di" one is the real one
     assert pick_comune(c, "Comune di Arluno")[0] == 2
     assert pick_comune([(1, "Arluno"), (4, "Comune di Arluno Nuovo")], "Arluno")[0] == 1
+
+
+def test_binary_junk_read_as_text_is_not_a_page():
+    from shared_models.import_pagine import valida_pagine
+
+    junk = "�" * 500 + "5g ppp led " + "x" * 300
+    pagine = valida_pagine({"pagine": [{"url": "https://x.it/allegato/1", "html": junk},
+                                       {"url": "https://x.it/ok", "html": "<p>" + "testo " * 80 + "</p>"}]})
+    assert [p["url"] for p in pagine] == ["https://x.it/ok"]

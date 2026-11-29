@@ -35,6 +35,8 @@ def valida_pagine(payload: Any) -> list[dict[str, str]]:
             ok = False
         if not ok or url in seen or len(html.strip()) < 200:
             continue
+        if html.count("\ufffd") + html.count("\x00") > max(20, len(html) // 100):
+            continue  # a file (PDF, archive) read as text, not a page: nothing in it can be analysed
         html = html[:MAX_HTML_PAGINA]
         total += len(html)
         if total > MAX_TOTALE:

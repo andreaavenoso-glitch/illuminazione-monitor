@@ -146,6 +146,9 @@ class Browser:
         self.richieste += 1
         try:
             with self.op.open(req, timeout=self.timeout) as r:
+                tipo = r.headers.get_content_type()
+                if not (tipo.startswith("text/") or tipo in ("application/xhtml+xml", "application/xml")):
+                    return None  # un file (PDF, archivio…), non una pagina: i documenti li legge l'app dal collegamento
                 raw = r.read()
                 enc = r.headers.get_content_charset() or "utf-8"
                 return raw.decode(enc, errors="replace"), r.geturl()

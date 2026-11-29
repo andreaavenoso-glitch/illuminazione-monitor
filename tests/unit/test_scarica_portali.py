@@ -354,3 +354,26 @@ def test_halley_portal_searches_delibere_follows_numbered_pages_and_opens_only_l
     assert not any("bando/1" in u or "bando/3" in u or "bando/4" in u or "atto/N1" in u or "atto/N2" in u for u in dett)
     assert not any(p.endswith("/csv") for p in HH.visti)  # the CSV export form is not a search
     assert rap["stato"] == "ok" and rap["ricerche"] and any(r["trovati"] for r in rap["ricerche"])
+
+
+class _Files(BaseHTTPRequestHandler):
+    def log_message(self, *a): ...
+
+    def do_GET(self):
+        pdf = self.path.endswith("/pdf")
+        self.send_response(200)
+        self.send_header("Content-Type", "application/pdf" if pdf else "text/html; charset=utf-8")
+        self.end_headers()
+        self.wfile.write(b"%PDF-1.4 \x00\x01\xff" * 50 if pdf else ("<html>" + "testo " * 80 + "</html>").encode())
+
+
+def test_a_file_is_not_a_page():
+    srv = HTTPServer(("127.0.0.1", 0), _Files)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        b = sp.Browser(0)
+        base = f"http://127.0.0.1:{srv.server_port}"
+        assert b.get(f"{base}/allegato/procedura/EG/serialAllegato/pdf") is None  # a PDF behind a link without extension
+        assert b.get(f"{base}/pagina") is not None
+    finally:
+        srv.shutdown()

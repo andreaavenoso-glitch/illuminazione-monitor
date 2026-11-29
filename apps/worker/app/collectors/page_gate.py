@@ -257,6 +257,10 @@ def gate_page(html: str, *, base_url: str, full_limit: int = 80_000) -> GateResu
     template = detect_template(html)
     soup = BeautifulSoup(html, "lxml")
     portal = portal_candidates(soup, base_url)
+    # The options of a drop-down list are filters ("Concessioni e partenariato pubblico privato", "Finanza di progetto"):
+    # never a notice. Left in, they made the whole page look like it mentioned the services.
+    for el in soup.find_all(["select", "option", "datalist"]):
+        el.decompose()
     if portal is not None:  # a page of a known portal: its own entries, or nothing (never the whole page)
         return GateResult("compact", _compact_html(portal), "dgegov", portal) if portal else GateResult("skip", "", "dgegov")
     _drop_menu_entries(soup)

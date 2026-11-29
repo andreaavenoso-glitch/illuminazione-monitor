@@ -77,3 +77,11 @@ def test_halley_table_row_gives_the_act_its_date_and_kind():
     c = g.candidates[0]
     assert c.date == "18/11/2026" and "Delibera Di Giunta" in c.snippet
     assert c.href.endswith("/dettaglio/atto/AB1")
+
+
+def test_filter_drop_downs_do_not_make_a_page_look_like_it_mentions_the_services():
+    """Halley's filter list of kinds ("Concessioni e partenariato pubblico privato"): not a notice, so not a call to Claude."""
+    html = ("<html><body><form><select name='tipologia'><option>Concessioni e partenariato pubblico privato</option>"
+            "<option>Finanza di progetto</option></select></form><table><tr><td>B1</td><td><a href='/x/dettaglio-bando/1'>FORNITURA ARREDI SCOLASTICI</a></td></tr></table>"
+            + "<p>" + "testo " * 60 + "</p></body></html>")
+    assert gate_page(html, base_url="https://halleyweb.com/c1/zf/index.php/bandi-gara/bandi-gara/bandi").action == "skip"
