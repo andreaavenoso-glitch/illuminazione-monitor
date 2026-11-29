@@ -129,3 +129,47 @@ def test_a_structured_deadline_from_an_official_portal_counts_as_confirmed():
     # ... and it is what the state of a tender needs to be "open"
     assert record_state("gara", date(2027, 1, 15), None, "https://x", "aperto", today)[0] == "aperto"
     assert record_state("gara", date(2027, 1, 15), None, "https://x", None, today)[0] == "da_verificare"
+
+
+def test_energy_efficiency_of_public_buildings_is_monitored_too():
+    """Broad CPV (thermal, electrical, energy) notices are kept when they name one of the services, e.g. the energy
+    efficiency of public buildings, even if the strict lighting perimeter excludes "edifici"."""
+    class S:
+        def __init__(self):
+            self.added = []
+
+        def add(self, x):
+            self.added.append(x)
+
+    c = PVLCollector(__import__("uuid").uuid4(), "https://x")
+    eff = draft_from_notice(notice("BANDI", id_="e", titolo="LAVORI DI EFFICIENTAMENTO ENERGETICO DELLA PALESTRA COMUNALE"), prevalidated=False)
+    eff.raw_body = "Ente: COMUNE DI GHEMME"
+    unrelated = draft_from_notice(notice("BANDI", id_="u", titolo="FORNITURA DI CANCELLERIA"), prevalidated=False)
+    unrelated.raw_body = "Ente: COMUNE Z"
+    s = S()
+    res = _run(c.persist(s, [eff, unrelated]))
+    assert res.valid == 1 and s.added[0].raw_url.endswith("/e")
+
+
+def test_ted_asks_for_the_lighting_and_the_energy_groups_and_filters_the_broad_one(httpx_mock):
+    from app.collectors.ted_api import TEDCollector
+
+    def n(num, title):
+        return {"publication-number": num, "notice-title": {"ita": title}, "buyer-name": {"ita": ["COMUNE DI X"]}, "publication-date": "2026-11-20+01:00"}
+
+    httpx_mock.add_response(json={"notices": [n("1-2026", "Servizio di pubblica illuminazione")]})
+    httpx_mock.add_response(json={"notices": [n("2-2026", "Lavori di efficientamento energetico della scuola"), n("3-2026", "Fornitura di cancelleria")]})
+    c = TEDCollector(__import__("uuid").uuid4(), "https://api.ted.europa.eu")
+    drafts = _run(c.fetch())
+    assert [(d.extracted["publication_number"], d.extracted["perimeter_prevalidated"]) for d in drafts] == [("1-2026", True), ("2-2026", False), ("3-2026", False)]
+
+    class S:
+        def __init__(self):
+            self.added = []
+
+        def add(self, x):
+            self.added.append(x)
+
+    s = S()
+    res = _run(c.persist(s, drafts))
+    assert res.valid == 2 and {r.raw_url.rsplit("/", 2)[-2] for r in s.added} == {"1-2026", "2-2026"}

@@ -19,7 +19,8 @@ templates[0].template with ``metadata`` (titolo, descrizione) and ``sections`` (
 object and lots: cig, valore_complessivo_stimato, valore_offerta_vincente, luogo_nuts, termine_invito...).
 
 Two CPV groups are asked for separately. The strict one (public lighting proper) is already in scope; the broad one (energy
-services, electrical installations) is kept only when the text says lighting too.
+efficiency and services, electrical, thermal and photovoltaic works) is kept only when the text names one of the services of the
+catalog (public lighting, energy efficiency of public buildings, photovoltaic...).
 """
 from __future__ import annotations
 
@@ -32,14 +33,17 @@ import httpx
 from app.collectors.base import BaseCollector, CollectorResult, RawRecordDraft
 from parsing_rules import is_in_lighting_perimeter
 from shared_models import RawRecord
+from shared_models.services import mentions_any_service
 from sqlalchemy.ext.asyncio import AsyncSession
 
 PVL_BASE = "https://pubblicitalegale.anticorruzione.it"
 SEARCH_PATH = "/api/v0/avvisi-full-text-specializzata"
 
-# CPV prefixes (3-8 digits). Strict: public lighting. Broad: energy / electrical services, to be confirmed by the text.
+# CPV prefixes (3-8 digits). Strict: public lighting, already in scope. Broad: energy efficiency, energy services, electrical,
+# thermal and photovoltaic works, to be confirmed by the text (one of the services of the catalog must be named: the
+# energy efficiency of public buildings is monitored too).
 STRICT_CPV = ["50232", "45316100", "45316110", "31527", "34928510", "34993", "31518200", "31520", "31521"]
-BROAD_CPV = ["71314", "65320", "71323"]
+BROAD_CPV = ["71314", "65320", "71323", "45310", "45321", "45331", "45454", "09331", "09332", "45261215"]
 
 PAGE_SIZE = 100
 MAX_PAGES = 40
@@ -219,10 +223,9 @@ class PVLCollector(BaseCollector):
         result = CollectorResult(found=len(drafts))
         seen: set[str] = set()
         for draft in drafts:
-            if not draft.extracted.get("perimeter_prevalidated") and not is_in_lighting_perimeter(
-                " ".join(filter(None, [draft.raw_title, draft.raw_body]))
-            ):
-                continue  # broad CPV (energy services...) and no lighting in the text
+            text = " ".join(filter(None, [draft.raw_title, draft.raw_body]))
+            if not draft.extracted.get("perimeter_prevalidated") and not (is_in_lighting_perimeter(text) or mentions_any_service(text)):
+                continue  # broad CPV (energy, thermal, electrical works...) and none of the services named in the text
             checksum = draft.checksum()
             if checksum in seen:
                 result.duplicates_removed += 1
